@@ -28,3 +28,28 @@ explore: content_integration_wenrix_flx {
     sql_on: ${wenrix_reservations.id} = ${notifications.wenrix_reservation_id} ;;
   }
 }
+
+explore: flx_bookings {
+  label: "FLX NDC bookings and Wenrix price"
+  description: "One row per booking. Shows Optifare coverage, payment method, and price before and after Wenrix. Defaults to FLX NDC, real bookings, last 30 days."
+
+  always_filter: {
+    filters: [
+      flx_bookings.booking_date: "30 days",
+      flx_bookings.is_test: "no",
+      flx_bookings.gds: "Farelogixndc"
+    ]
+  }
+
+  join: price_before {
+    type: left_outer
+    relationship: one_to_one
+    sql_on: ${flx_bookings.id} = ${price_before.booking_id} AND ${price_before.repriced_by} = 'agency' ;;
+  }
+
+  join: price_after {
+    type: left_outer
+    relationship: one_to_one
+    sql_on: ${flx_bookings.id} = ${price_after.booking_id} AND ${price_after.repriced_by} = 'wenrix' ;;
+  }
+}
