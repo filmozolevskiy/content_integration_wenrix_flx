@@ -311,6 +311,7 @@ view: flx_bookings {
   }
 
   measure: wenrix_priced_count {
+    hidden: yes
     type: count_distinct
     sql: CASE WHEN ${gain} IS NOT NULL THEN ${id} END ;;
     label: "Bookings priced by Wenrix"
