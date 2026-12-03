@@ -78,6 +78,22 @@ view: flx_bookings {
     description: "Yes for test bookings."
   }
 
+  dimension: is_multiticket {
+    type: yesno
+    sql: ${TABLE}.is_multiticket = 1 ;;
+    label: "Multi-ticket (Yes / No)"
+    group_label: "2. BOOKING"
+    description: "Yes when the booking is one leg of a multi-ticket pair."
+  }
+
+  dimension: multiticket_role {
+    type: string
+    sql: COALESCE(${TABLE}.multiticket_relationship_type, 'single') ;;
+    label: "Multi-ticket role"
+    group_label: "2. BOOKING"
+    description: "master or slave for a multi-ticket pair. single for a normal booking."
+  }
+
   dimension: payment_method {
     type: string
     sql: (
