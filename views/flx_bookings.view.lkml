@@ -1,16 +1,81 @@
 view: flx_bookings {
-  extends: [bookings]
+  sql_table_name: ota.bookings ;;
 
-  dimension: has_optifare {
-    type: yesno
-    sql: EXISTS (
-           SELECT 1
+  # -------------------------
+  # Keys (hidden helper lookups)
+  # -------------------------
+
+  # One Optifare reservation per FLX NDC booking (verified in SQL, 0 duplicates).
+  dimension: reservation_id {
+    type: number
+    sql: (
+           SELECT wr.id
            FROM ota.booking_wenrix_reservations wr
            WHERE wr.booking_id = ${TABLE}.id
              AND wr.optimization_type = 'optifare'
+           ORDER BY wr.id
+           LIMIT 1
          ) ;;
-    group_label: "3. WENRIX"
-    description: "Yes when a Wenrix Optifare reservation exists for the booking."
+    hidden: yes
+  }
+
+  # -------------------------
+  # 1. DATE
+  # -------------------------
+
+  dimension_group: booking {
+    type: time
+    timeframes: [raw, time, date, week, month]
+    sql: ${TABLE}.booking_date ;;
+    group_label: "1. DATE"
+    description: "Booking date (UTC)."
+  }
+
+  # -------------------------
+  # 2. BOOKING
+  # -------------------------
+
+  dimension: id {
+    primary_key: yes
+    type: number
+    sql: ${TABLE}.id ;;
+    label: "Booking ID"
+    group_label: "2. BOOKING"
+    description: "Booking id. Click to open the ResPro page."
+    link: {
+      label: "Open ResPro page"
+      url: "https://reservations.voyagesalacarte.ca/booking/index/{{ value }}"
+    }
+  }
+
+  dimension: gds {
+    type: string
+    sql: ${TABLE}.gds ;;
+    label: "GDS / content source"
+    group_label: "2. BOOKING"
+    description: "Content source. FLX NDC = Farelogixndc."
+  }
+
+  dimension: status {
+    type: string
+    sql: ${TABLE}.status ;;
+    label: "Booking status"
+    group_label: "2. BOOKING"
+    description: "Final booking status: not_issued, issued, cancelled, voided."
+  }
+
+  dimension: validating_carrier {
+    type: string
+    sql: ${TABLE}.validating_carrier ;;
+    group_label: "2. BOOKING"
+    description: "Validating airline code."
+  }
+
+  dimension: is_test {
+    type: yesno
+    sql: ${TABLE}.is_test = 1 ;;
+    group_label: "2. BOOKING"
+    description: "Yes for test bookings."
   }
 
   dimension: payment_method {
@@ -32,24 +97,46 @@ view: flx_bookings {
            ORDER BY bsi.id
            LIMIT 1
          ) ;;
-    group_label: "3. WENRIX"
+    group_label: "2. BOOKING"
     description: "How we paid the supplier. CC = credit card. CK = cheque. VCC = cheque paid with a virtual card. Blank when there is no fare payment row."
   }
 
-  dimension: gain {
-    type: number
-    sql: CASE WHEN ${price_after.price_total} > 0
-              THEN ${price_before.price_total} - ${price_after.price_total}
-         END ;;
-    value_format_name: usd
+  # -------------------------
+  # 3. WENRIX RESERVATION
+  # -------------------------
+
+  dimension: has_optifare {
+    type: yesno
+    sql: ${reservation_id} IS NOT NULL ;;
     group_label: "3. WENRIX"
-    description: "Price before minus price after Wenrix (base fare plus tax). Blank when Wenrix did not price the booking or its price is 0."
+    description: "Yes when a Wenrix Optifare reservation exists for the booking."
+  }
+
+  dimension: http_status {
+    type: number
+    sql: (SELECT wr.status FROM ota.booking_wenrix_reservations wr WHERE wr.id = ${reservation_id}) ;;
+    group_label: "3. WENRIX"
+    description: "HTTP status of the Wenrix reservation call. 201 = accepted. 0 = no response. Blank when the booking has no Optifare reservation."
+  }
+
+  dimension: error_code {
+    type: string
+    sql: (SELECT COALESCE(wr.error_code, 'none') FROM ota.booking_wenrix_reservations wr WHERE wr.id = ${reservation_id}) ;;
+    group_label: "3. WENRIX"
+    description: "Error code returned by Wenrix or genesis. 'none' when the call succeeded. Blank when the booking has no Optifare reservation."
+  }
+
+  dimension: is_accepted {
+    type: yesno
+    sql: ${http_status} = 201 ;;
+    group_label: "3. WENRIX"
+    description: "Yes when Wenrix accepted the reservation (HTTP 201)."
   }
 
   dimension: reached_optimizing {
     type: yesno
     sql: EXISTS (SELECT 1 FROM ota.booking_wenrix_reservation_notifications n
-                 WHERE n.wenrix_reservation_id = ${wenrix_reservations.id} AND n.status = 'optimizing_pnr') ;;
+                 WHERE n.wenrix_reservation_id = ${reservation_id} AND n.status = 'optimizing_pnr') ;;
     group_label: "3. WENRIX"
     description: "Yes when Wenrix reported optimizing_pnr for the Optifare reservation."
   }
@@ -57,7 +144,7 @@ view: flx_bookings {
   dimension: reached_ticketed {
     type: yesno
     sql: EXISTS (SELECT 1 FROM ota.booking_wenrix_reservation_notifications n
-                 WHERE n.wenrix_reservation_id = ${wenrix_reservations.id} AND n.status = 'ticketed') ;;
+                 WHERE n.wenrix_reservation_id = ${reservation_id} AND n.status = 'ticketed') ;;
     group_label: "3. WENRIX"
     description: "Yes when Wenrix reported ticketed for the Optifare reservation."
   }
@@ -65,7 +152,7 @@ view: flx_bookings {
   dimension: reached_rejected {
     type: yesno
     sql: EXISTS (SELECT 1 FROM ota.booking_wenrix_reservation_notifications n
-                 WHERE n.wenrix_reservation_id = ${wenrix_reservations.id} AND n.status = 'rejected') ;;
+                 WHERE n.wenrix_reservation_id = ${reservation_id} AND n.status = 'rejected') ;;
     group_label: "3. WENRIX"
     description: "Yes when Wenrix rejected the Optifare reservation."
   }
@@ -73,81 +160,58 @@ view: flx_bookings {
   dimension: reached_halted {
     type: yesno
     sql: EXISTS (SELECT 1 FROM ota.booking_wenrix_reservation_notifications n
-                 WHERE n.wenrix_reservation_id = ${wenrix_reservations.id} AND n.status = 'optimization_halted') ;;
+                 WHERE n.wenrix_reservation_id = ${reservation_id} AND n.status = 'optimization_halted') ;;
     group_label: "3. WENRIX"
     description: "Yes when Wenrix halted optimization for the Optifare reservation."
   }
 
-  measure: reservations_sent {
-    type: count_distinct
-    sql: ${wenrix_reservations.id} ;;
-    label: "Reservations sent to Wenrix"
-    group_label: "Wenrix reservations"
-    description: "Distinct Optifare reservations. FLX NDC has at most one per booking."
-  }
+  # -------------------------
+  # 4. PRICE
+  # -------------------------
 
-  measure: reservations_accepted {
-    type: count_distinct
-    sql: ${wenrix_reservations.id} ;;
-    filters: [wenrix_reservations.is_accepted: "yes"]
-    label: "Accepted reservations"
-    group_label: "Wenrix reservations"
-    description: "Optifare reservations Wenrix accepted (HTTP 201)."
-  }
-
-  measure: accept_rate {
+  dimension: price_before_total {
     type: number
-    sql: 1.0 * ${reservations_accepted} / NULLIF(${reservations_sent}, 0) ;;
-    value_format_name: percent_1
-    label: "Accept rate"
-    group_label: "Rates"
-    description: "Accepted reservations divided by reservations sent."
+    sql: (
+           SELECT bo.base + bo.tax
+           FROM ota.booking_optimizations bo
+           WHERE bo.booking_id = ${TABLE}.id
+             AND bo.repriced_by = 'agency'
+           ORDER BY bo.id
+           LIMIT 1
+         ) ;;
+    value_format_name: usd
+    group_label: "4. PRICE"
+    description: "Price before Wenrix optimization (base fare plus tax), written by us (repriced_by = agency)."
   }
 
-  measure: reservations_optimizing {
-    type: count_distinct
-    sql: ${wenrix_reservations.id} ;;
-    filters: [reached_optimizing: "yes"]
-    label: "Reservations optimizing"
-    group_label: "Wenrix outcomes"
-    description: "Reservations that reached optimizing_pnr."
-  }
-
-  measure: reservations_ticketed {
-    type: count_distinct
-    sql: ${wenrix_reservations.id} ;;
-    filters: [reached_ticketed: "yes"]
-    label: "Reservations ticketed"
-    group_label: "Wenrix outcomes"
-    description: "Reservations Wenrix reported as ticketed."
-  }
-
-  measure: reservations_rejected {
-    type: count_distinct
-    sql: ${wenrix_reservations.id} ;;
-    filters: [reached_rejected: "yes"]
-    label: "Reservations rejected"
-    group_label: "Wenrix outcomes"
-    description: "Reservations Wenrix rejected."
-  }
-
-  measure: reservations_halted {
-    type: count_distinct
-    sql: ${wenrix_reservations.id} ;;
-    filters: [reached_halted: "yes"]
-    label: "Reservations halted"
-    group_label: "Wenrix outcomes"
-    description: "Reservations where Wenrix halted optimization."
-  }
-
-  measure: ticketed_rate {
+  dimension: price_after_total {
     type: number
-    sql: 1.0 * ${reservations_ticketed} / NULLIF(${reservations_accepted}, 0) ;;
-    value_format_name: percent_1
-    label: "Ticketed rate"
-    group_label: "Rates"
-    description: "Ticketed reservations divided by accepted reservations."
+    sql: (
+           SELECT bo.base + bo.tax
+           FROM ota.booking_optimizations bo
+           WHERE bo.booking_id = ${TABLE}.id
+             AND bo.repriced_by = 'wenrix'
+           ORDER BY bo.id
+           LIMIT 1
+         ) ;;
+    value_format_name: usd
+    group_label: "4. PRICE"
+    description: "Price after Wenrix optimization (base fare plus tax), repriced_by = wenrix."
   }
+
+  dimension: gain {
+    type: number
+    sql: CASE WHEN ${price_after_total} > 0
+              THEN ${price_before_total} - ${price_after_total}
+         END ;;
+    value_format_name: usd
+    group_label: "4. PRICE"
+    description: "Price before minus price after Wenrix. Blank when Wenrix did not price the booking or its price is 0."
+  }
+
+  # -------------------------
+  # Measures
+  # -------------------------
 
   measure: booking_count {
     type: count_distinct
@@ -175,6 +239,77 @@ view: flx_bookings {
     description: "Bookings with Optifare divided by all bookings."
   }
 
+  measure: reservations_sent {
+    type: count_distinct
+    sql: ${reservation_id} ;;
+    label: "Reservations sent to Wenrix"
+    group_label: "Wenrix reservations"
+    description: "Distinct Optifare reservations. FLX NDC has at most one per booking."
+  }
+
+  measure: reservations_accepted {
+    type: count_distinct
+    sql: ${reservation_id} ;;
+    filters: [is_accepted: "yes"]
+    label: "Accepted reservations"
+    group_label: "Wenrix reservations"
+    description: "Optifare reservations Wenrix accepted (HTTP 201)."
+  }
+
+  measure: accept_rate {
+    type: number
+    sql: 1.0 * ${reservations_accepted} / NULLIF(${reservations_sent}, 0) ;;
+    value_format_name: percent_1
+    label: "Accept rate"
+    group_label: "Rates"
+    description: "Accepted reservations divided by reservations sent."
+  }
+
+  measure: reservations_optimizing {
+    type: count_distinct
+    sql: ${reservation_id} ;;
+    filters: [reached_optimizing: "yes"]
+    label: "Reservations optimizing"
+    group_label: "Wenrix outcomes"
+    description: "Reservations that reached optimizing_pnr."
+  }
+
+  measure: reservations_ticketed {
+    type: count_distinct
+    sql: ${reservation_id} ;;
+    filters: [reached_ticketed: "yes"]
+    label: "Reservations ticketed"
+    group_label: "Wenrix outcomes"
+    description: "Reservations Wenrix reported as ticketed."
+  }
+
+  measure: reservations_rejected {
+    type: count_distinct
+    sql: ${reservation_id} ;;
+    filters: [reached_rejected: "yes"]
+    label: "Reservations rejected"
+    group_label: "Wenrix outcomes"
+    description: "Reservations Wenrix rejected."
+  }
+
+  measure: reservations_halted {
+    type: count_distinct
+    sql: ${reservation_id} ;;
+    filters: [reached_halted: "yes"]
+    label: "Reservations halted"
+    group_label: "Wenrix outcomes"
+    description: "Reservations where Wenrix halted optimization."
+  }
+
+  measure: ticketed_rate {
+    type: number
+    sql: 1.0 * ${reservations_ticketed} / NULLIF(${reservations_accepted}, 0) ;;
+    value_format_name: percent_1
+    label: "Ticketed rate"
+    group_label: "Rates"
+    description: "Ticketed reservations divided by accepted reservations."
+  }
+
   measure: wenrix_priced_count {
     type: count_distinct
     sql: CASE WHEN ${gain} IS NOT NULL THEN ${id} END ;;
@@ -185,7 +320,7 @@ view: flx_bookings {
 
   measure: price_before_sum {
     type: sum
-    sql: CASE WHEN ${gain} IS NOT NULL THEN ${price_before.price_total} END ;;
+    sql: CASE WHEN ${gain} IS NOT NULL THEN ${price_before_total} END ;;
     value_format_name: usd
     label: "Price before Wenrix"
     group_label: "Price"
@@ -194,7 +329,7 @@ view: flx_bookings {
 
   measure: price_after_sum {
     type: sum
-    sql: CASE WHEN ${gain} IS NOT NULL THEN ${price_after.price_total} END ;;
+    sql: CASE WHEN ${gain} IS NOT NULL THEN ${price_after_total} END ;;
     value_format_name: usd
     label: "Price after Wenrix"
     group_label: "Price"
