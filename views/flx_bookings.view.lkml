@@ -52,6 +52,7 @@ view: flx_bookings {
     type: string
     sql: ${TABLE}.gds ;;
     label: "GDS / content source"
+    suggestions: ["Farelogixndc"]
     group_label: "2. BOOKING"
     description: "Content source. FLX NDC = Farelogixndc."
   }
@@ -60,6 +61,7 @@ view: flx_bookings {
     type: string
     sql: ${TABLE}.status ;;
     label: "Booking status"
+    suggestions: ["issued", "not_issued", "cancelled", "voided"]
     group_label: "2. BOOKING"
     description: "Final booking status: not_issued, issued, cancelled, voided."
   }
@@ -67,6 +69,7 @@ view: flx_bookings {
   dimension: validating_carrier {
     type: string
     sql: ${TABLE}.validating_carrier ;;
+    suggestions: ["AA", "TS", "CM", "WS"]
     group_label: "2. BOOKING"
     description: "Validating airline code."
   }
@@ -90,6 +93,7 @@ view: flx_bookings {
     type: string
     sql: COALESCE(${TABLE}.multiticket_relationship_type, 'single') ;;
     label: "Multi-ticket role"
+    suggestions: ["single", "master", "slave"]
     group_label: "2. BOOKING"
     description: "master or slave for a multi-ticket pair. single for a normal booking."
   }
@@ -113,6 +117,7 @@ view: flx_bookings {
            ORDER BY bsi.id
            LIMIT 1
          ) ;;
+    suggestions: ["CC", "CK", "VCC", "other"]
     group_label: "2. BOOKING"
     description: "How we paid the supplier. CC = credit card. CK = cheque. VCC = cheque paid with a virtual card. Blank when there is no fare payment row."
   }
@@ -162,6 +167,7 @@ view: flx_bookings {
            WHEN ${has_seats} THEN 'Not sent: has seats'
            ELSE 'Not sent: no known reason'
          END ;;
+    suggestions: ["Sent to Wenrix", "Not sent: departs within 24h + seats", "Not sent: departs within 24h", "Not sent: has seats", "Not sent: no known reason"]
     group_label: "3. WENRIX"
     description: "Sent to Wenrix, or the known reason it was not: departs within 24 hours of booking, has seats (seatmap fee rows), or both. 'No known reason' covers everything else, including multi-ticket bookings."
   }
@@ -176,6 +182,7 @@ view: flx_bookings {
   dimension: error_code {
     type: string
     sql: (SELECT COALESCE(wr.error_code, 'none') FROM ota.booking_wenrix_reservations wr WHERE wr.id = ${reservation_id}) ;;
+    suggestions: ["none", "invalid_request_payload", "api_exception"]
     group_label: "3. WENRIX"
     description: "Error code returned by Wenrix or genesis. 'none' when the call succeeded. Blank when the booking has no Optifare reservation."
   }
