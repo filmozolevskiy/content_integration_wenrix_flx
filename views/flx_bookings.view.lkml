@@ -128,6 +128,44 @@ view: flx_bookings {
     description: "Yes when a Wenrix Optifare reservation exists for the booking."
   }
 
+  dimension: hours_to_departure {
+    hidden: yes
+    type: number
+    sql: FLOOR(TIMESTAMPDIFF(MINUTE, ${TABLE}.booking_date, ${TABLE}.departure_date) / 60) ;;
+    group_label: "3. WENRIX"
+    description: "Whole hours from booking to departure (rounded down)."
+  }
+
+  dimension: departs_within_24h {
+    hidden: yes
+    type: yesno
+    sql: ${hours_to_departure} < 24 ;;
+    group_label: "3. WENRIX"
+    description: "Yes when the first departure is less than 24 hours after booking."
+  }
+
+  dimension: has_seats {
+    hidden: yes
+    type: yesno
+    sql: EXISTS (SELECT 1 FROM ota.booking_statement_items i
+                 WHERE i.booking_id = ${TABLE}.id AND i.type = 'seatmap_fee' AND i.status <> 'deleted') ;;
+    group_label: "3. WENRIX"
+    description: "Yes when the booking has a seatmap fee statement row that is not deleted."
+  }
+
+  dimension: wenrix_status {
+    type: string
+    sql: CASE
+           WHEN ${has_optifare} THEN 'Sent to Wenrix'
+           WHEN ${departs_within_24h} AND ${has_seats} THEN 'Not sent: departs within 24h + seats'
+           WHEN ${departs_within_24h} THEN 'Not sent: departs within 24h'
+           WHEN ${has_seats} THEN 'Not sent: has seats'
+           ELSE 'Not sent: no known reason'
+         END ;;
+    group_label: "3. WENRIX"
+    description: "Sent to Wenrix, or the known reason it was not: departs within 24 hours of booking, has seats (seatmap fee rows), or both. 'No known reason' covers everything else, including multi-ticket bookings."
+  }
+
   dimension: http_status {
     type: number
     sql: (SELECT wr.status FROM ota.booking_wenrix_reservations wr WHERE wr.id = ${reservation_id}) ;;
